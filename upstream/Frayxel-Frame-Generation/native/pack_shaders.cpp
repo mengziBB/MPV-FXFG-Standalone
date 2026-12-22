@@ -1,0 +1,66 @@
+#include "shader_variants.h"
+
+#include <iostream>
+#include <sstream>
+
+namespace {
+void emit(std::ostream& out, const std::string& id, const void* data, size_t length) {
+    const auto* bytes = static_cast<const unsigned char*>(data);
+    out << "static constexpr unsigned char " << id << "[] = {";
+    for (size_t i = 0; i < length; ++i) {
+        if (i % 32 == 0) out << '\n';
+        out << static_cast<unsigned>(bytes[i]) << ',';
+    }
+    out << "\n};\n";
+}
+} // namespace
+
+int wmain(int argc, wchar_t** argv) try {
+    if (argc != 4) return 2;
+    std::ostringstream out;
+    out << "namespace fxshader {\n";
+    for (int i = 1; i <= 2; ++i) {
+        const std::string prefix = i == 1 ? "standard" : "performance";
+        auto source = fxshader::readSource(argv[i]);
+        emit(out, prefix + "Source", source.data(), source.size());
+        // Only built-in shaders use the extra dispatch and its SRV bindings.
+        source.insert(0, "#define FX_AUTO_CUT 1\n");
+#ifdef FX_AUTO_PAN
+        source.insert(0, "#define FX_PAN_SUPPORT 5u\n");
+#endif
+        for (int j = 0; j < fxshader::Count; ++j) {
+            auto code = fxshader::compile(source, static_cast<fxshader::Pass>(j), true);
+            emit(out, prefix + std::to_string(j), code->GetBufferPointer(), code->GetBufferSize());
+        }
+        // Only the passes which consume image colors need HDR variants.
+        bool hdr[fxshader::Count]{};
+        for (auto pass : {fxshader::Luma, fxshader::HalfLuma, fxshader::DetectCut, fxshader::Flow,
+                          fxshader::Timed, fxshader::SingleTime, fxshader::HalfFlow,
+                          fxshader::HalfPair, fxshader::HalfSingleTime, fxshader::PhasePair,
+                          fxshader::PhaseSingle, fxshader::HalfPhasePair, fxshader::HalfPhaseSingle}) {
+            hdr[pass] = true;
+            auto code = fxshader::compile("#define FX_HDR 1\n" + source, pass, true);
+            emit(out, prefix + "Hdr" + std::to_string(pass), code->GetBufferPointer(), code->GetBufferSize());
+        }
+        out << "static constexpr Bundle " << prefix << " = {{" << prefix << "Source, sizeof("
+            << prefix << "Source)}, {\n";
+        for (int j = 0; j < fxshader::Count; ++j)
+            out << "{" << prefix << j << ", sizeof(" << prefix << j << ")},\n";
+        out << "}, {\n";
+        for (int j = 0; j < fxshader::Count; ++j) {
+            if (hdr[j]) out << "{" << prefix << "Hdr" << j << ", sizeof(" << prefix << "Hdr" << j << ")},\n";
+            else out << "{nullptr, 0},\n";
+        }
+        out << "}};\n";
+    }
+    out << "}\n";
+    std::ofstream file;
+    file.exceptions(std::ios::failbit | std::ios::badbit);
+    file.open(std::filesystem::path(argv[3]), std::ios::binary);
+    file << out.str();
+    file.close();
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

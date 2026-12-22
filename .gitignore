@@ -1,0 +1,34 @@
+# Gradle / Android build outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Local machine configuration, toolchain and outputs (never commit)
+local.properties
+.tools/
+output/
+.build-logs/
+
+# Signing material / passwords (never commit)
+prebuilts/
+*.jks
+*.keystore
+keystore.properties
+*password*
+*Password*
+*PASSWORD*
+
+# IDE / editor
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Local logs (archived build notes under docs/build-notes are tracked explicitly)
+*.log
+!docs/build-notes/*.log

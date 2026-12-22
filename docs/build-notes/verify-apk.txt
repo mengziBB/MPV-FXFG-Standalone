@@ -1,0 +1,54 @@
+===== MPV-FXFG_1.0.3-fxfg_vc6_debug_arm64-v8a.apk (70.24 MB) =====
+total entries: 203
+classes*.dex: 11 (55.2 MB)
+AndroidManifest.xml: True; resources.arsc: True
+--- lib/ entries ---
+  lib/arm64-v8a/libandroidx.graphics.path.so  (0.01 MB)
+  lib/arm64-v8a/libavcodec.so  (11.54 MB)
+  lib/arm64-v8a/libavdevice.so  (0.01 MB)
+  lib/arm64-v8a/libavfilter.so  (0.13 MB)
+  lib/arm64-v8a/libavformat.so  (2.89 MB)
+  lib/arm64-v8a/libavutil.so  (0.70 MB)
+  lib/arm64-v8a/libc++_shared.so  (1.36 MB)
+  lib/arm64-v8a/libfxfg-android.so  (3.23 MB)
+  lib/arm64-v8a/libmpv.so  (8.19 MB)
+  lib/arm64-v8a/libplayer.so  (0.02 MB)
+  lib/arm64-v8a/libswresample.so  (0.09 MB)
+  lib/arm64-v8a/libswscale.so  (1.18 MB)
+--- assets top-level ---
+  assets/shaders/...  entries=39
+assets .spv files: 0
+assets/shaders/Anime4K/*.glsl: 39
+all shader-like (.glsl/.comp/.frag/.vert): 39
+  libfxfg-android.so: size=3389224 bytes; sha256=9896EC74AFB8E0A11E65DC9CC80DF62B3B2E47F7881BF16035ADDA51C74411CA; source: 9896EC74AFB8E0A11E65DC9CC80DF62B3B2E47F7881BF16035ADDA51C74411CA (repo jniLibs)
+  libmpv.so: size=8590312 bytes; sha256=1B3D1B37DC0EDD0CBFED70E3DB5CB2100FFC1D592ECBE1C60F9EAC0EEFA37B5B; source: not in repo jniLibs (from dependency AAR)
+  libc++_shared.so: size=1423696 bytes; sha256=05BEF9D3901910C3FF8AB450B03BC8B28383D363A2290F2F7B9AED7331EA6FF7; source: 05BEF9D3901910C3FF8AB450B03BC8B28383D363A2290F2F7B9AED7331EA6FF7 (repo jniLibs)
+libfxfg-android.so ELF: magic=ELF class=2 type=3 machine=0x00B7 (EM_AARCH64)
+===== MPV-FXFG_1.0.3-fxfg_vc6_release-testkey_arm64-v8a.apk (54.26 MB) =====
+total entries: 195
+classes*.dex: 2 (40.1 MB)
+AndroidManifest.xml: True; resources.arsc: True
+--- lib/ entries ---
+  lib/arm64-v8a/libandroidx.graphics.path.so  (0.01 MB)
+  lib/arm64-v8a/libavcodec.so  (11.54 MB)
+  lib/arm64-v8a/libavdevice.so  (0.01 MB)
+  lib/arm64-v8a/libavfilter.so  (0.13 MB)
+  lib/arm64-v8a/libavformat.so  (2.89 MB)
+  lib/arm64-v8a/libavutil.so  (0.70 MB)
+  lib/arm64-v8a/libc++_shared.so  (1.36 MB)
+  lib/arm64-v8a/libfxfg-android.so  (3.23 MB)
+  lib/arm64-v8a/libmpv.so  (8.19 MB)
+  lib/arm64-v8a/libplayer.so  (0.02 MB)
+  lib/arm64-v8a/libswresample.so  (0.09 MB)
+  lib/arm64-v8a/libswscale.so  (1.18 MB)
+--- assets top-level ---
+  assets/dexopt/...  entries=2
+  assets/shaders/...  entries=39
+assets .spv files: 0
+assets/shaders/Anime4K/*.glsl: 39
+all shader-like (.glsl/.comp/.frag/.vert): 39
+  libfxfg-android.so: size=3389224 bytes; sha256=9896EC74AFB8E0A11E65DC9CC80DF62B3B2E47F7881BF16035ADDA51C74411CA; source: 9896EC74AFB8E0A11E65DC9CC80DF62B3B2E47F7881BF16035ADDA51C74411CA (repo jniLibs)
+  libmpv.so: size=8590312 bytes; sha256=1B3D1B37DC0EDD0CBFED70E3DB5CB2100FFC1D592ECBE1C60F9EAC0EEFA37B5B; source: not in repo jniLibs (from dependency AAR)
+  libc++_shared.so: size=1423696 bytes; sha256=05BEF9D3901910C3FF8AB450B03BC8B28383D363A2290F2F7B9AED7331EA6FF7; source: 05BEF9D3901910C3FF8AB450B03BC8B28383D363A2290F2F7B9AED7331EA6FF7 (repo jniLibs)
+libfxfg-android.so ELF: magic=ELF class=2 type=3 machine=0x00B7 (EM_AARCH64)
+libfxfg-android.so embedded SPIR-V magic (03 02 23 07) occurrences: 21
