@@ -31,8 +31,8 @@ android {
         applicationId = "com.fxfg.mpvplayer"
         minSdk = 28
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.0.3-fxfg"
+        versionCode = 8
+        versionName = "1.0.3-fxfg-fix1"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }

@@ -62,6 +62,14 @@ Get-FileHash .\MPV-FXFG_1.0.3-fxfg_vc6_debug_arm64-v8a.apk -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
+## 兼容性与推荐设置（vivo / 天玑设备）
+
+- **适用问题**：vivo Pad 5（`PA2553` / 天玑 9300+ `MT6989T` / Android 16）上开启 FXFG 后黑屏或定格，`[lsfg-stats]` 恒为 `generated=0 posted=0 unique=0`。根因是 `ImageReader` 的 `RGBA_8888 (0x1)` 与 mpv 默认的 `RGBX_8888 (0x2)` 输出冲突，每帧抛出 `UnsupportedOperationException`，并非 native 插帧计算失败。
+- **修复版 `1.0.3-fxfg-fix1`（`versionCode 8`）**：应用仅在 `mpv.conf` 未显式配置 `egl-output-format` 时，于启动阶段自动注入 `egl-output-format=rgba8`；不会改写或覆盖已有的 `mpv.conf`，用户显式写入的值仍然优先。旧版或手动配置的临时绕过是 `egl-output-format=rgba8` + `hwdec=no`。
+- **普通电视剧实测甜点**：`hwdec=no`（fix1 不自动注入，按需设置）；着色器变体选「标准」（`performanceMode=false`）；光流分辨率选「全分辨率」（`halfFlow=false`）；关闭「宽域运动」（`wideMotion=false`）；关闭「GPU 计时」（`gpuTiming=false`）；倍率 `3x` / `4x` 流畅且无明显果冻尾影。`egl-output-format=rgba8` 在 fix1 上可省略（已自动兜底），显式保留也兼容。
+- **避坑**：`panscan=1.0` 会放大位移与压缩块、加剧光流撕裂；同时设置 `dither-depth=no` 与 `deband=no` 会产生被光流追踪的量化色块撕裂；带极端快闪灯光和 H.264 参考帧/时间戳异常的测试片（如 `01.mp4`）会放大伪影，不代表普通片源效果。
+- 完整排查过程、源码证据、构建校验与上机验收步骤见 [`docs/debugging/2026-12-24-vivo-pad5-fxfg-compat.md`](docs/debugging/2026-12-24-vivo-pad5-fxfg-compat.md)。
+
 ## 3. 本机可复现构建（Windows + `pwsh`）
 
 **已验证通过的环境组合**（PowerShell 7 全程执行，UTF-8 无 BOM）：
