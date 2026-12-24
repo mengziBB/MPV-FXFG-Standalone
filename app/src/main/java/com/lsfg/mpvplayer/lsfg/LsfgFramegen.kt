@@ -5,7 +5,9 @@ import android.hardware.HardwareBuffer
 import android.view.Surface
 import com.lsfg.android.session.NativeBridge
 import com.lsfg.mpvplayer.data.FrameGenConfig
+import com.lsfg.mpvplayer.util.DiagLog
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Kotlin facade for the Frayxel (FXFG) Vulkan/AHB framegen library.
@@ -68,14 +70,36 @@ object LsfgFramegen {
         runCatching { NativeBridge.setBypass(bypass) }
     }
 
+    private val pushErrLogCount = AtomicInteger()
+    private val outputErrLogCount = AtomicInteger()
+
     fun setOutputSurface(surface: Surface?, width: Int, height: Int) {
         if (!isAvailable) return
         runCatching { NativeBridge.setOutputSurface(surface, width, height) }
+            .onFailure { t ->
+                if (outputErrLogCount.getAndIncrement() < 5) {
+                    DiagLog.log("lsfg-jni", "setOutputSurface 失败: $t")
+                }
+            }
     }
 
-    fun pushFrame(buffer: HardwareBuffer, timestampNs: Long) {
-        if (!isAvailable) return
-        runCatching { NativeBridge.pushFrame(buffer, timestampNs) }
+    /**
+     * Queues a captured [HardwareBuffer] for the native FXFG loop.
+     * Returns true only when the JNI call returned normally (the prebuilt
+     * library may still drop the frame later; [stats] is authoritative).
+     */
+    fun pushFrame(buffer: HardwareBuffer, timestampNs: Long): Boolean {
+        if (!isAvailable) return false
+        return runCatching { NativeBridge.pushFrame(buffer, timestampNs) }
+            .fold(
+                onSuccess = { true },
+                onFailure = { t ->
+                    if (pushErrLogCount.getAndIncrement() < 5) {
+                        DiagLog.log("lsfg-jni", "pushFrame 失败: $t")
+                    }
+                    false
+                },
+            )
     }
 
     fun setVsyncPeriodNs(periodNs: Long) {

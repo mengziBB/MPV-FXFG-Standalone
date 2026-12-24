@@ -36,6 +36,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -93,6 +94,17 @@ object MpvController {
 
     private var captureReader: ImageReader? = null
     private var captureThread: HandlerThread? = null
+    // Lightweight, rate-limited capture diagnostics. Summaries are logged on
+    // the first callback and every 60th callback; exceptions only on the first
+    // five occurrences per counter. No per-frame logging or capture behavior
+    // change is introduced by these counters.
+    private val cbCount = AtomicInteger()
+    private val nullImgCount = AtomicInteger()
+    private val nullBufCount = AtomicInteger()
+    private val pushOkCount = AtomicInteger()
+    private val pushErrCount = AtomicInteger()
+    private val capErrLogCount = AtomicInteger()
+    @Volatile private var captureSurfaceHash = 0
     private var lsfgExecutor: ExecutorService? = null
     @Volatile private var lsfgActive = false
     @Volatile private var lsfgStarting = false
@@ -220,6 +232,18 @@ object MpvController {
             fallback("vo", "gpu")
             fallback("gpu-context", "android")
             fallback("hwdec", "mediacodec")
+            // vivo Pad 5 (Mali-G720 / Android 16) capture compatibility:
+            // ImageReader is created as RGBA_8888 (PixelFormat 0x1 / GPU RGBA8),
+            // but mpv's Android EGL context defaults to RGBX_8888 (0x2) on this
+            // device. The producer/consumer format mismatch makes every
+            // acquireLatestImage()/hardwareBuffer access throw
+            // UnsupportedOperationException, so FXFG never gets a capture frame
+            // (pushOk=0, generated=0, posted=0). Force mpv's EGL output to RGBA8
+            // only when mpv.conf does not explicitly set egl-output-format:
+            // the user's file is never rewritten and an explicit choice stays
+            // authoritative. The prebuilt libfxfg-android.so and the
+            // ImageReader format/usage (0x303) remain unchanged.
+            fallback("egl-output-format", "rgba8")
             fallback("interpolation", "no")
             fallback("video-sync", "audio")
             fallback("tscale", "oversample")
@@ -284,15 +308,23 @@ object MpvController {
 
     private fun logEffectiveOptions() {
         val names = listOf(
-            "config", "config-dir", "vo", "gpu-context", "hwdec",
-            "force-window", "wid", "idle", "keep-open", "msg-level",
+            "config", "config-dir", "vo", "gpu-context", "hwdec", "hwdec-current",
+            "egl-output-format", "force-window", "wid", "idle", "keep-open", "msg-level",
         )
         names.forEach { name ->
-            val value = runCatching { mpvCore.getPropertyString(name) }.getOrNull()
+            val value = safeMpvProperty(name)
             DiagLog.log("opt", "$name=$value")
-            if (name == "vo" && !value.isNullOrBlank() && value != "null") effectiveVo = value
+            if (name == "vo" && value != "null" && !value.startsWith("err(") && value.isNotBlank()) {
+                effectiveVo = value
+            }
         }
     }
+
+    private fun safeMpvProperty(name: String): String =
+        runCatching { mpvCore.getPropertyString(name) }.fold(
+            onSuccess = { it ?: "null" },
+            onFailure = { "err(${it.javaClass.simpleName}: ${it.message})" },
+        )
 
     private fun opt(key: String, value: String) {
         runCatching { mpvCore.setOptionString(key, value) }
@@ -466,6 +498,14 @@ object MpvController {
 
     private fun attachMpvTo(surface: Surface, width: Int, height: Int) {
         val changed = mpvSurface !== surface
+        val surfaceHash = System.identityHashCode(surface)
+        val captureSurface = runCatching { captureReader?.surface }.getOrNull()
+        val isCaptureSurface = captureSurface != null && captureSurface === surface
+        DiagLog.log(
+            "surface",
+            "attachMpvTo hash=$surfaceHash captureHash=${captureSurface?.let { System.identityHashCode(it) } ?: "none"} " +
+                "isCapture=$isCaptureSurface changed=$changed size=${width}x$height appliedVo=${appliedVo.ifBlank { "none" }}",
+        )
         // attachSurface() only updates mpv's `wid` option. It does not
         // recreate an already-running gpu VO, so switching directly from the
         // visible SurfaceView to the capture ImageReader leaves mpv drawing
@@ -494,11 +534,21 @@ object MpvController {
                     DiagLog.log("surface", "mpv VO switch -> $nextVo")
                 }
                 runCatching { mpvCore.setPropertyString("force-window", "yes") }
+                DiagLog.log(
+                    "surface",
+                    "attachMpvTo props hash=$surfaceHash " +
+                        "current-vo=${safeMpvProperty("current-vo")} " +
+                        "vo-configured=${safeMpvProperty("vo-configured")} " +
+                        "estimated-frame-count=${safeMpvProperty("estimated-frame-count")} " +
+                        "vo-delayed-frame-count=${safeMpvProperty("vo-delayed-frame-count")} " +
+                        "hwdec=${safeMpvProperty("hwdec")} " +
+                        "hwdec-current=${safeMpvProperty("hwdec-current")}",
+                )
             }
             .onFailure {
                 surfaceAttached = false
                 mpvSurface = null
-                DiagLog.log("surface", "attachSurface 失败: ${it.message}")
+                DiagLog.log("surface", "attachSurface 失败 hash=$surfaceHash: ${it.message}")
             }
     }
 
@@ -779,33 +829,96 @@ object MpvController {
         }
         executor().execute {
             val thread = HandlerThread("lsfg-capture").apply { start() }
+            cbCount.set(0)
+            nullImgCount.set(0)
+            nullBufCount.set(0)
+            pushOkCount.set(0)
+            pushErrCount.set(0)
+            capErrLogCount.set(0)
+            captureSurfaceHash = 0
+            val captureUsage = HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or
+                HardwareBuffer.USAGE_GPU_COLOR_OUTPUT or
+                HardwareBuffer.USAGE_CPU_READ_OFTEN
             val reader = try {
+                // RGBA_8888 (0x1) is intentional and must stay in sync with the
+                // egl-output-format=rgba8 fallback injected in ensureInit();
+                // the capture buffer is consumed as an opaque HardwareBuffer
+                // by the prebuilt native library, never as CPU planes.
                 ImageReader.newInstance(
                     captureW,
                     captureH,
                     PixelFormat.RGBA_8888,
                     5,
-                    HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or
-                        HardwareBuffer.USAGE_GPU_COLOR_OUTPUT or
-                        HardwareBuffer.USAGE_CPU_READ_OFTEN,
+                    captureUsage,
                 ).also { r ->
+                    val surfaceHash = System.identityHashCode(r.surface)
+                    captureSurfaceHash = surfaceHash
+                    DiagLog.log(
+                        "lsfg-cap",
+                        "ImageReader created surfaceHash=$surfaceHash " +
+                            "usage=0x${captureUsage.toString(16)} " +
+                            "format=${PixelFormat.RGBA_8888} maxImages=5 size=${captureW}x${captureH}",
+                    )
                     r.setOnImageAvailableListener(
                         { source ->
-                            val image = runCatching { source.acquireLatestImage() }.getOrNull()
-                            if (image != null) {
+                            val cb = cbCount.incrementAndGet()
+                            var acquireFailed = false
+                            val image = try {
+                                source.acquireLatestImage()
+                            } catch (t: Throwable) {
+                                acquireFailed = true
+                                val firstErr = recordCapError("acquireLatestImage", t)
+                                if (firstErr || cb == 1 || cb % 60 == 0) {
+                                    logCapSummary(cb, -1, -1, -1, -1L)
+                                }
+                                null
+                            }
+                            if (image == null) {
+                                if (!acquireFailed) {
+                                    nullImgCount.incrementAndGet()
+                                    if (cb == 1 || cb % 60 == 0) {
+                                        logCapSummary(cb, -1, -1, -1, -1L)
+                                    }
+                                }
+                            } else {
+                                var fmt = -1
+                                var imgW = -1
+                                var imgH = -1
+                                var ts = -1L
+                                var firstErr = false
                                 try {
+                                    fmt = image.format
+                                    imgW = image.width
+                                    imgH = image.height
                                     val buffer = image.hardwareBuffer
-                                    if (buffer != null) {
-                                        val ts = if (image.timestamp > 0L) {
+                                    if (buffer == null) {
+                                        nullBufCount.incrementAndGet()
+                                    } else {
+                                        fmt = buffer.format
+                                        imgW = buffer.width
+                                        imgH = buffer.height
+                                        ts = if (image.timestamp > 0L) {
                                             image.timestamp
                                         } else {
                                             System.nanoTime()
                                         }
-                                        LsfgFramegen.pushFrame(buffer, ts)
+                                        if (LsfgFramegen.pushFrame(buffer, ts)) {
+                                            pushOkCount.incrementAndGet()
+                                        } else {
+                                            pushErrCount.incrementAndGet()
+                                        }
                                     }
-                                } catch (_: Throwable) {
+                                } catch (t: Throwable) {
+                                    firstErr = recordCapError("callback", t)
                                 } finally {
-                                    image.close()
+                                    try {
+                                        image.close()
+                                    } catch (t: Throwable) {
+                                        firstErr = recordCapError("close", t) || firstErr
+                                    }
+                                    if (firstErr || cb == 1 || cb % 60 == 0) {
+                                        logCapSummary(cb, fmt, imgW, imgH, ts)
+                                    }
                                 }
                             }
                         },
@@ -941,7 +1054,11 @@ object MpvController {
             LsfgFramegen.setOutputSurface(display, displayWidth, displayHeight)
             LsfgFramegen.setVsyncPeriodNs(periodNs)
         }
-        DiagLog.log("lsfg-diag", LsfgFramegen.swapchainDiag())
+        DiagLog.log(
+            "lsfg-diag",
+            "captureHash=$captureSurfaceHash readerHash=${System.identityHashCode(reader.surface)} " +
+                LsfgFramegen.swapchainDiag(),
+        )
         mainHandler.postDelayed({
             if (lsfgActive && token == lsfgToken) logMpvGeometry("capture")
         }, 450L)
@@ -1004,18 +1121,34 @@ object MpvController {
 
     private fun logMpvGeometry(stage: String) {
         val props = listOf(
-            "vo", "wid", "android-surface-size", "keepaspect", "panscan",
+            "vo", "current-vo", "vo-configured", "wid", "android-surface-size",
+            "estimated-frame-count", "vo-delayed-frame-count", "hwdec", "hwdec-current",
+            "egl-output-format", "keepaspect", "panscan",
             "video-zoom", "video-params/w", "video-params/h", "video-params/par",
             "video-params/aspect", "width", "height", "dwidth", "dheight",
             "osd-dimensions/w", "osd-dimensions/h", "osd-dimensions/aspect",
         )
-        val summary = props.joinToString(" ") { name ->
-            val v = runCatching { mpvCore.getPropertyString(name) }.getOrNull() ?: "null"
-            "$name=$v"
-        }
+        val summary = props.joinToString(" ") { name -> "$name=${safeMpvProperty(name)}" }
         DiagLog.log(
             "mpv-geom",
             "$stage display=${displayWidth}x$displayHeight capture=${lsfgWidth}x$lsfgHeight $summary",
+        )
+    }
+
+    private fun recordCapError(stage: String, t: Throwable): Boolean {
+        val n = capErrLogCount.incrementAndGet()
+        if (n <= 5) {
+            DiagLog.log("lsfg-cap", "err#$n stage=$stage ${t.javaClass.name}: ${t.message}")
+        }
+        return n == 1
+    }
+
+    private fun logCapSummary(cb: Int, fmt: Int, w: Int, h: Int, ts: Long) {
+        DiagLog.log(
+            "lsfg-cap",
+            "cb=$cb nullImg=${nullImgCount.get()} nullBuf=${nullBufCount.get()} " +
+                "pushOk=${pushOkCount.get()} pushErr=${pushErrCount.get()} " +
+                "fmt=$fmt size=${w}x${h} ts=$ts",
         )
     }
 
